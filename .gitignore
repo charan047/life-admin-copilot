@@ -1,0 +1,48 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# env files (never commit)
+.env
+.env.*
+!.env.example
+
+# Next.js
+.next/
+out/
+
+# Nest / TS build
+dist/
+build/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+!.vscode/extensions.json
+.idea/
+
+# Prisma
+prisma/dev.db
+prisma/*.db
+prisma/*.db-journal
+
+# Coverage
+coverage/
+
+# node / builds
+node_modules/
+.next/
+dist/
+build/
+.pnpm-store/
