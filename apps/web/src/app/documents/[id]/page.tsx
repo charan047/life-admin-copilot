@@ -10,9 +10,10 @@ import {
   FileText,
   AlertTriangle,
   ArrowUpRight,
+  RefreshCw,
 } from "lucide-react";
-
-const API_BASE = "http://localhost:4000";
+import { useAuth } from "@clerk/nextjs";
+import { apiFetch } from "@/lib/api";
 
 type Doc = {
   id: string;
@@ -49,9 +50,9 @@ function reminderTimes(returnByIso: string) {
   const t0 = new Date(base);
 
   return [
-    { label: "T_7 days", when: t7 },
-    { label: "T_2 days", when: t2 },
-    { label: "Due day (9:00 AM)", when: t0 },
+    { key: "t7", label: "7 days before", when: t7 },
+    { key: "t2", label: "2 days before", when: t2 },
+    { key: "t0", label: "Due day (9:00 AM)", when: t0 },
   ];
 }
 
@@ -86,9 +87,7 @@ function StatusPill({ status }: { status: string }) {
       : s.charAt(0).toUpperCase() + s.slice(1);
 
   return (
-    <span
-      className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${cls}`}
-    >
+    <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${cls}`}>
       {s === "processing" && (
         <span className="relative flex h-2 w-2">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-500/60" />
@@ -105,9 +104,12 @@ export default function DocumentDetailsPage() {
   const router = useRouter();
   const id = params?.id;
 
+  const { getToken } = useAuth();
+
   const [doc, setDoc] = useState<Doc | null>(null);
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // A+C UI state
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -122,17 +124,32 @@ export default function DocumentDetailsPage() {
     return new Date(doc.createdAt).toLocaleString();
   }, [doc]);
 
+  const pending = useMemo(() => {
+    const s = (doc?.status || "").toLowerCase();
+    return s === "uploaded" || s === "processing";
+  }, [doc?.status]);
+
   async function refresh() {
     if (!id) return;
     if (fetchingRef.current) return;
+
     fetchingRef.current = true;
     try {
-      const res = await fetch(`${API_BASE}/v1/documents/${id}`, {
+      setError(null);
+      const res = await apiFetch(`/v1/documents/${id}`, {
+        method: "GET",
+        getToken,
         cache: "no-store",
       });
-      if (!res.ok) throw new Error("Not found");
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text || "Not found");
+      }
       const data = (await res.json()) as Doc;
       setDoc(data);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to load document");
+      setDoc(null);
     } finally {
       fetchingRef.current = false;
     }
@@ -148,21 +165,16 @@ export default function DocumentDetailsPage() {
         setLoading(false);
       }
     }
-    load();
+    void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
-
-  const pending = useMemo(() => {
-    const s = (doc?.status || "").toLowerCase();
-    return s === "uploaded" || s === "processing";
-  }, [doc?.status]);
 
   useEffect(() => {
     if (loading) return;
 
     if (pending && pollRef.current === null) {
       pollRef.current = window.setInterval(() => {
-        refresh();
+        void refresh();
       }, 3000);
     }
 
@@ -184,7 +196,10 @@ export default function DocumentDetailsPage() {
     if (!id) return;
     setOpening(true);
     try {
-      const res = await fetch(`${API_BASE}/v1/documents/${id}/view-url`);
+      const res = await apiFetch(`/v1/documents/${id}/view-url`, {
+        method: "GET",
+        getToken,
+      });
       if (!res.ok) throw new Error("Could not open");
       const data = (await res.json()) as { url: string };
       window.open(data.url, "_blank", "noopener,noreferrer");
@@ -195,8 +210,9 @@ export default function DocumentDetailsPage() {
 
   async function confirmEstimated() {
     if (!doc) return;
-    await fetch(`${API_BASE}/v1/documents/${doc.id}/confirm`, {
+    await apiFetch(`/v1/documents/${doc.id}/confirm`, {
       method: "PATCH",
+      getToken,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
@@ -208,8 +224,9 @@ export default function DocumentDetailsPage() {
 
     const iso = new Date(`${newDate}T00:00:00`).toISOString();
 
-    await fetch(`${API_BASE}/v1/documents/${doc.id}/confirm`, {
+    await apiFetch(`/v1/documents/${doc.id}/confirm`, {
       method: "PATCH",
+      getToken,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ returnBy: iso }),
     });
@@ -256,16 +273,30 @@ export default function DocumentDetailsPage() {
             Back
           </button>
 
-          {!loading && doc && (
-            <div className="flex items-center gap-2">
-              <StatusPill status={doc.status} />
-              {pending && (
-                <span className="text-xs font-medium text-slate-500">
-                  Updating live…
-                </span>
-              )}
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {!loading && doc && <StatusPill status={doc.status} />}
+            {!loading && pending && (
+              <span className="text-xs font-medium text-slate-500">
+                Updating live…
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              disabled={loading || fetchingRef.current}
+              className="
+                inline-flex items-center gap-2 rounded-2xl
+                border border-slate-200 bg-white/60 px-4 py-2
+                text-sm font-semibold text-slate-900
+                hover:bg-white transition
+                disabled:opacity-60
+              "
+            >
+              <RefreshCw className="h-4 w-4 text-slate-600" />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {/* A + C confirmation banner */}
@@ -305,20 +336,18 @@ export default function DocumentDetailsPage() {
 
                   <p className="mt-1 text-sm text-slate-600">
                     We estimated a deadline from the merchant policy. Confirm it
-                    so we can send reminders.
+                    so we can schedule your reminders.
                   </p>
 
                   <div className="mt-4 flex flex-wrap items-center gap-3">
                     <div className="inline-flex items-center gap-2 rounded-2xl bg-white px-4 py-2 text-sm text-slate-950 ring-1 ring-slate-200">
                       <Clock className="h-4 w-4 text-slate-600" />
-                      <span className="font-semibold">
-                        {fmtDate(doc.returnBy)}
-                      </span>
+                      <span className="font-semibold">{fmtDate(doc.returnBy)}</span>
                       <span className="text-slate-500">return by</span>
                     </div>
 
                     <button
-                      onClick={confirmEstimated}
+                      onClick={() => void confirmEstimated()}
                       className="
                         inline-flex items-center gap-2
                         rounded-2xl px-4 py-2 text-sm font-semibold text-white
@@ -356,7 +385,7 @@ export default function DocumentDetailsPage() {
           </motion.div>
         )}
 
-        {/* Main glass card */}
+        {/* Main card */}
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
@@ -386,18 +415,30 @@ export default function DocumentDetailsPage() {
             </div>
           )}
 
-          {!loading && !doc && (
+          {!loading && error && (
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-5 text-rose-800">
+              <div className="font-semibold">Couldn’t load document</div>
+              <div className="mt-1 text-sm">{error}</div>
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                className="mt-4 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 transition"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {!loading && !error && !doc && (
             <div className="text-slate-700">
-              <p className="font-semibold text-slate-900">
-                Document not found.
-              </p>
+              <p className="font-semibold text-slate-900">Document not found.</p>
               <p className="mt-1 text-sm text-slate-600">
                 It may have been deleted or the link is invalid.
               </p>
             </div>
           )}
 
-          {!loading && doc && (
+          {!loading && !error && doc && (
             <>
               {/* Title row */}
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -420,7 +461,7 @@ export default function DocumentDetailsPage() {
                 </div>
 
                 <button
-                  onClick={openFile}
+                  onClick={() => void openFile()}
                   disabled={opening}
                   className="
                     inline-flex items-center justify-center gap-2
@@ -451,7 +492,7 @@ export default function DocumentDetailsPage() {
                     <StatusPill status={doc.status} />
                   </div>
                   <div className="mt-2 text-xs text-slate-600">
-                    Source:{" "}
+                    Return source:{" "}
                     <b className="text-slate-900">{doc.returnSource ?? "—"}</b>
                   </div>
                 </div>
@@ -459,23 +500,27 @@ export default function DocumentDetailsPage() {
                 <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-4 shadow-sm transition hover:bg-white/80">
                   <div className="flex items-center gap-2 text-slate-700">
                     <Clock className="h-4 w-4" />
-                    <span className="text-sm font-semibold">
-                      Return deadline
-                    </span>
+                    <span className="text-sm font-semibold">Return deadline</span>
                   </div>
                   <div className="mt-2 text-lg font-extrabold text-slate-950">
-                    {returnLabel}
+                    {doc.returnBy ? fmtDate(doc.returnBy) : "Not detected yet"}
                   </div>
                   <div className="mt-1 text-xs text-slate-600">
-                    {doc.needsConfirm ? (
-                      <span className="inline-flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
-                        <AlertTriangle className="h-4 w-4" />
-                        Estimated — please confirm
-                      </span>
+                    {doc.returnBy ? (
+                      doc.needsConfirm ? (
+                        <span className="inline-flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
+                          <AlertTriangle className="h-4 w-4" />
+                          Estimated — please confirm
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                          <CheckCircle2 className="h-4 w-4" />
+                          Confirmed
+                        </span>
+                      )
                     ) : (
-                      <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                        <CheckCircle2 className="h-4 w-4" />
-                        Confirmed
+                      <span className="text-slate-600">
+                        Add a date to activate reminders
                       </span>
                     )}
                   </div>
@@ -499,17 +544,14 @@ export default function DocumentDetailsPage() {
 
               {/* Reminders */}
               <div className="mt-4 rounded-2xl border border-slate-200 bg-white/60 p-5">
-                <h2 className="text-lg font-semibold text-slate-900">
-                  Email reminders
-                </h2>
+                <h2 className="text-lg font-semibold text-slate-900">Email reminders</h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  We’ll email you before your deadline.
+                  We’ll email you at T-7, T-2, and the due-day morning.
                 </p>
 
                 {!doc.returnBy && (
                   <div className="mt-4 text-sm text-slate-700">
-                    No return deadline yet — once detected or confirmed,
-                    reminders will appear here.
+                    No return deadline yet — set one to activate reminders.
                   </div>
                 )}
 
@@ -525,19 +567,15 @@ export default function DocumentDetailsPage() {
                       const past = r.when.getTime() < Date.now();
                       return (
                         <div
-                          key={r.label}
-                          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white/70 px-4 py-3"
+                          key={r.key}
+                          className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                         >
-                          <div className="text-sm text-slate-900 font-medium">
-                            {r.label}
-                          </div>
+                          <div className="text-sm text-slate-900 font-semibold">{r.label}</div>
                           <div className="flex items-center gap-3">
-                            <div className="text-sm text-slate-700">
-                              {r.when.toLocaleString()}
-                            </div>
+                            <div className="text-sm text-slate-700">{r.when.toLocaleString()}</div>
                             <span
                               className={
-                                "rounded-full border px-2 py-0.5 text-xs " +
+                                "rounded-full border px-2 py-0.5 text-xs font-semibold " +
                                 (past
                                   ? "border-slate-200 bg-white text-slate-600"
                                   : "border-emerald-200 bg-emerald-50 text-emerald-800")
@@ -557,11 +595,9 @@ export default function DocumentDetailsPage() {
               <div className="mt-8 rounded-3xl border border-slate-200/70 bg-white/60 p-6 shadow-sm">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <h2 className="text-lg font-extrabold text-slate-950">
-                      Actions
-                    </h2>
+                    <h2 className="text-lg font-extrabold text-slate-950">Actions</h2>
                     <p className="mt-1 text-sm text-slate-600">
-                      Quick controls until automation kicks in.
+                      Manual controls (until automation expands).
                     </p>
                   </div>
 
@@ -650,9 +686,7 @@ export default function DocumentDetailsPage() {
             <div className="p-6">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h3 className="text-lg font-extrabold text-slate-950">
-                    Set return deadline
-                  </h3>
+                  <h3 className="text-lg font-extrabold text-slate-950">Set return deadline</h3>
                   <p className="mt-1 text-sm text-slate-600">
                     Pick the date you must return it by.
                   </p>
@@ -695,7 +729,7 @@ export default function DocumentDetailsPage() {
                 />
 
                 <div className="mt-3 text-xs text-slate-600">
-                  Estimated:{" "}
+                  Current:{" "}
                   <b className="text-slate-950">
                     {doc.returnBy ? fmtDate(doc.returnBy) : "—"}
                   </b>
@@ -721,7 +755,7 @@ export default function DocumentDetailsPage() {
                 </button>
 
                 <button
-                  onClick={saveManualDate}
+                  onClick={() => void saveManualDate()}
                   disabled={!newDate}
                   className="
                     inline-flex items-center justify-center gap-2

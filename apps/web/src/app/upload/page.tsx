@@ -13,10 +13,21 @@ import {
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-
-const API_BASE = "http://localhost:4000";
+import { useAuth } from "@clerk/nextjs";
+import { apiFetch } from "@/lib/api";
 
 type UploadState = "idle" | "uploading" | "success" | "error";
+
+const MAX_MB = 15;
+const ACCEPTED = ["application/pdf"]; // images handled via startsWith("image/")
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(2)} MB`;
+}
 
 function getErrorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -28,9 +39,26 @@ function getErrorMessage(e: unknown): string {
   }
 }
 
+function validateFile(file: File): string | null {
+  const isImage = file.type.startsWith("image/");
+  const isPdf = ACCEPTED.includes(file.type);
+
+  if (!isImage && !isPdf) {
+    return "Please upload a PDF or an image (PNG/JPG/WebP).";
+  }
+
+  const maxBytes = MAX_MB * 1024 * 1024;
+  if (file.size > maxBytes) {
+    return `File too large. Max ${MAX_MB}MB.`;
+  }
+
+  return null;
+}
+
 export default function UploadPage() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const router = useRouter();
+  const { getToken } = useAuth();
 
   const [state, setState] = useState<UploadState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +73,17 @@ export default function UploadPage() {
   }, [selected]);
 
   async function uploadFile(file: File) {
+    // Prevent double-trigger (drop + change, or multiple clicks)
+    if (state === "uploading") return;
+
+    const validation = validateFile(file);
+    if (validation) {
+      setState("error");
+      setError(validation);
+      return;
+    }
+
+    setSelected(file);
     setState("uploading");
     setError(null);
 
@@ -52,24 +91,33 @@ export default function UploadPage() {
       const fd = new FormData();
       fd.append("file", file);
 
-      const res = await fetch(`${API_BASE}/v1/documents`, {
+      const res = await apiFetch("/v1/documents", {
         method: "POST",
         body: fd,
+        getToken,
       });
 
       if (!res.ok) {
-        const text = await res.text();
+        const text = await res.text().catch(() => "");
         throw new Error(text || `Upload failed (${res.status})`);
       }
 
       setState("success");
 
-      // small UX delay then take user to docs list
+      // Reset file input so user can re-upload same file if needed
+      if (inputRef.current) inputRef.current.value = "";
+
+      // Small UX delay then route
       setTimeout(() => router.push("/documents"), 650);
     } catch (e: unknown) {
       setState("error");
       setError(getErrorMessage(e));
     }
+  }
+
+  function onPickFileClick() {
+    if (state === "uploading") return;
+    inputRef.current?.click();
   }
 
   return (
@@ -137,8 +185,7 @@ export default function UploadPage() {
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (!f) return;
-              setSelected(f);
-              uploadFile(f);
+              void uploadFile(f);
             }}
           />
 
@@ -147,7 +194,11 @@ export default function UploadPage() {
             className={`
               mt-6 rounded-3xl p-8 sm:p-10
               border transition
-              ${dragOver ? "border-blue-300 bg-blue-50/40" : "border-slate-200/70 bg-white/60"}
+              ${
+                dragOver
+                  ? "border-blue-300 bg-blue-50/40"
+                  : "border-slate-200/70 bg-white/60"
+              }
               shadow-sm hover:shadow-md
             `}
             onDragOver={(e) => {
@@ -160,8 +211,7 @@ export default function UploadPage() {
               setDragOver(false);
               const f = e.dataTransfer.files?.[0];
               if (!f) return;
-              setSelected(f);
-              uploadFile(f);
+              void uploadFile(f);
             }}
           >
             <div className="flex flex-col items-center text-center">
@@ -178,13 +228,13 @@ export default function UploadPage() {
                 Drag &amp; drop your receipt
               </p>
               <p className="mt-1 text-sm text-slate-600">
-                or browse files to upload
+                PDF or image • max {MAX_MB}MB
               </p>
 
               <button
                 type="button"
                 disabled={state === "uploading"}
-                onClick={() => inputRef.current?.click()}
+                onClick={onPickFileClick}
                 className="
                   mt-5 inline-flex items-center justify-center gap-2
                   rounded-2xl px-6 py-3 text-sm font-semibold text-white
@@ -218,7 +268,7 @@ export default function UploadPage() {
                           {selected.name}
                         </div>
                         <div className="mt-0.5 text-sm text-slate-600">
-                          {(selected.size / 1024).toFixed(1)} KB •{" "}
+                          {formatBytes(selected.size)} •{" "}
                           {selected.type || "unknown"}
                         </div>
                       </div>
@@ -258,7 +308,6 @@ export default function UploadPage() {
                     )}
                   </div>
 
-                  {/* bottom accent */}
                   <div className="h-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-600 opacity-80" />
                 </div>
               )}
@@ -268,14 +317,18 @@ export default function UploadPage() {
           {/* Footer hints */}
           <div className="mt-6 grid gap-3 sm:grid-cols-3">
             <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-4 shadow-sm">
-              <div className="text-xs font-semibold text-slate-700">Storage</div>
+              <div className="text-xs font-semibold text-slate-700">
+                Storage
+              </div>
               <div className="mt-1 text-sm text-slate-600">
                 MinIO locally • S3 in production
               </div>
             </div>
 
             <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-4 shadow-sm">
-              <div className="text-xs font-semibold text-slate-700">Pipeline</div>
+              <div className="text-xs font-semibold text-slate-700">
+                Pipeline
+              </div>
               <div className="mt-1 text-sm text-slate-600">
                 Extraction → deadlines → alerts
               </div>

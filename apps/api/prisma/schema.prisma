@@ -1,8 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
 generator client {
   provider = "prisma-client-js"
 }
@@ -23,7 +21,7 @@ enum DocumentStatus {
 model User {
   id String @id @default(uuid())
 
-  clerkUserId String? @unique   // ✅ nullable for now
+  clerkUserId String? @unique // keep nullable while demo/local users exist
   email       String  @unique
 
   firstName String?
@@ -42,39 +40,38 @@ model User {
   @@index([clerkUserId])
 }
 
-
-
-
 model Document {
-  id         String   @id @default(uuid())
-  userId     String
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  docType    String   @default("receipt")
-  source     String   @default("upload")
-  status     DocumentStatus   @default(uploaded)
+  docType String         @default("receipt")
+  source  String         @default("upload")
+  status  DocumentStatus @default(uploaded)
 
   filename   String?
   mimeType   String?
-  storageKey String   @unique
+  storageKey String @unique
   sha256     String?
 
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   merchant         String?
   purchaseDate     DateTime?
   totalAmountCents Int?
-  currency         String?  @default("USD")
+  currency         String? @default("USD")
 
   returnBy         DateTime?
-  returnSource     String?  // extracted|estimated|user_confirmed
-  returnConfidence Float?   // 0..1
-  needsConfirm     Boolean  @default(false)
+  returnSource     String? // extracted|estimated|user_confirmed
+  returnConfidence Float?  // 0..1
+  needsConfirm     Boolean @default(false)
 
-  processedAt      DateTime?
-
+  processedAt DateTime?
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([sha256])
+
+  // ✅ DB-level dedupe: same content for same user should not create duplicates
+  @@unique([userId, sha256])
 }

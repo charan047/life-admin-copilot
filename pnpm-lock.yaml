@@ -23,12 +23,18 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.971.0
         version: 3.971.0
+      '@clerk/backend':
+        specifier: ^2.29.3
+        version: 2.29.3(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@clerk/clerk-sdk-node':
         specifier: ^5.1.6
         version: 5.1.6(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(svix@1.84.1)
       '@clerk/express':
         specifier: ^1.7.63
         version: 1.7.63(express@5.2.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      '@clerk/types':
+        specifier: ^4.101.11
+        version: 4.101.11(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@nestjs/common':
         specifier: ^11.0.1
         version: 11.1.12(reflect-metadata@0.2.2)(rxjs@7.8.2)
